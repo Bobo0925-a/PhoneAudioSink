@@ -573,6 +573,50 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 38px; }
   .foot-inner { flex-direction: column; }
 }
 
+/* ===== Liquid Glass（WebGL1 实时玻璃；JS 初始化成功后给 body 加 .lg-on，失败或减弱动态时保持原样式） ===== */
+.lg-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; display: none; }
+body.lg-on { background: transparent; }
+body.lg-on .lg-canvas { display: block; }
+body.lg-on main, body.lg-on footer { position: relative; z-index: 1; }
+
+body.lg-on .nav { background: transparent !important; border-bottom-color: transparent; box-shadow: none !important; padding: 12px 0 0; }
+body.lg-on .nav-inner { height: 54px; border-radius: 999px; padding: 0 10px 0 16px; position: relative; }
+body.lg-on .nav-inner > *:not(.lg-canvas) { position: relative; z-index: 1; }
+body.lg-on .nav-inner .lg-canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; z-index: 0; }
+body.lg-on .hero { background: transparent; }
+
+body.lg-on .nav-cta,
+body.lg-on .btn,
+body.lg-on .eyebrow,
+body.lg-on .chips li,
+body.lg-on .card,
+body.lg-on .spec-table,
+body.lg-on .code-card,
+body.lg-on .copy-btn,
+body.lg-on .cta-panel {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+body.lg-on .nav-cta { border-radius: 999px; }
+body.lg-on .btn { border-radius: 999px; height: 46px; }
+body.lg-on .copy-btn { border-radius: 999px; }
+body.lg-on .card, body.lg-on .code-card, body.lg-on .spec-table { border-radius: 22px; }
+body.lg-on .cta-panel { border-radius: 28px; }
+
+body.lg-on .dl-panel { background: transparent; border-color: transparent; box-shadow: none; }
+body.lg-on .dl-panel .lg-canvas {
+  display: block; position: absolute; inset: 0; width: 100%; height: 100%;
+  border-radius: inherit; z-index: 0;
+}
+body.lg-on .dl-panel > *:not(.lg-canvas):not(.dl-close) { position: relative; z-index: 1; }
+body.lg-on .dl-panel .dl-close { z-index: 2; }
+body.lg-on .dl-card { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.12); }
+body.lg-on .dl-card:hover { background: var(--accent-soft); }
+@media (prefers-color-scheme: light) {
+  body.lg-on .dl-card { background: rgba(255, 255, 255, 0.5); border-color: rgba(16, 24, 40, 0.10); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
@@ -586,8 +630,11 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 38px; }
 </head>
 <body>
 
+<canvas id="lg-canvas" class="lg-canvas" aria-hidden="true"></canvas>
+
 <header class="nav">
   <div class="nav-inner">
+    <canvas id="lg-nav" class="lg-canvas" aria-hidden="true"></canvas>
     <a class="brand" href="#top">
       <img src="https://bobo0925-a.github.io/PhoneAudioSink/assets/icon.png" alt="" width="30" height="30" loading="eager">
       <span>PhoneAudioSink</span>
@@ -769,7 +816,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk</code></pre>
 
 <footer>
   <div class="wrap foot-inner">
-    <span>PhoneAudioSink · MIT License · 2026</span>
+    <span>PhoneAudioSink · MIT License · 2026 · 玻璃渲染参考 <a href="https://github.com/Kyant0/AndroidLiquidGlass" target="_blank" rel="noopener">Kyant0/AndroidLiquidGlass</a> 与 <a href="https://github.com/martin65536/liquid-glass-webgl" target="_blank" rel="noopener">liquid-glass-webgl</a></span>
     <a href="https://github.com/Bobo0925-a/PhoneAudioSink" target="_blank" rel="noopener">github.com/Bobo0925-a/PhoneAudioSink</a>
   </div>
 </footer>
@@ -777,6 +824,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk</code></pre>
 <div class="dl-modal" id="dl-modal" aria-hidden="true">
   <div class="dl-mask" data-close-dl></div>
   <div class="dl-panel" role="dialog" aria-modal="true" aria-labelledby="dl-title">
+    <canvas id="lg-dlg" class="lg-canvas" aria-hidden="true"></canvas>
     <button class="dl-close" type="button" data-close-dl aria-label="关闭">×</button>
     <h3 id="dl-title">选择下载端</h3>
     <p class="dl-sub">电脑和手机各装一端，接入同一 Wi-Fi 即可串流。</p>
@@ -993,6 +1041,509 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk</code></pre>
   [winCard, androidCard].forEach(function (card) {
     card.addEventListener("click", closeModal);
   });
+})();
+</script>
+
+<script>
+/* ===== Liquid Glass（WebGL1）：流动光斑背景 + 实时折射玻璃表面 =====
+   渲染思路参考 Kyant0/AndroidLiquidGlass 与 martin65536/liquid-glass-webgl：
+   壁纸 → 降采样 + 可分离高斯模糊 → 每个玻璃面按圆角矩形 SDF 做透镜折射采样（circleMap 位移）、
+   饱和度增强（vibrancy 1.5）、表面着色、边缘高光/暗边，再合成回累积画面。
+   单文件、无依赖；WebGL 不可用或系统开启「减弱动态效果」时自动放弃，保留原 CSS 版式。 */
+(function () {
+  "use strict";
+  var reduceMq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  var lightMq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+  if (reduceMq && reduceMq.matches) return;
+
+  var probe = document.createElement("canvas"), probeGl = null;
+  try {
+    probeGl = probe.getContext("webgl", { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false });
+    if (!probeGl) probeGl = probe.getContext("experimental-webgl");
+  } catch (e) {}
+  if (!probeGl) return;
+  try { var lose = probeGl.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); } catch (e0) {}
+
+  var mainCanvas = document.getElementById("lg-canvas");
+  var navCanvas = document.getElementById("lg-nav");
+  var dlgCanvas = document.getElementById("lg-dlg");
+  var navInner = document.querySelector(".nav-inner");
+  var modal = document.getElementById("dl-modal");
+  var panel = modal ? modal.querySelector(".dl-panel") : null;
+  if (!mainCanvas) return;
+
+  var GLASS_SELECTOR = ".btn, .eyebrow, .chips li, .card, .code-card, .spec-table, .copy-btn, .cta-panel";
+
+  var THEMES = {
+    dark: {
+      bg: [0.051, 0.059, 0.075], c1: [0.17, 0.34, 0.80], c2: [0.08, 0.42, 0.48], c3: [0.30, 0.21, 0.60], intensity: 0.5,
+      accent: [0.298, 0.553, 1.0], sat: 1.5, rimColor: [1, 1, 1], rimMul: 0.95, innerShadow: 0.4, lineMul: 0.72,
+      shadowColor: [0, 0, 0], shadowA: 0.42, shadowBlur: 24, shadowY: 10, dim: 0.6
+    },
+    light: {
+      bg: [0.965, 0.972, 0.984], c1: [0.66, 0.78, 1.0], c2: [0.62, 0.88, 0.82], c3: [0.83, 0.76, 1.0], intensity: 0.72,
+      accent: [0.145, 0.388, 0.922], sat: 1.45, rimColor: [1, 1, 1], rimMul: 1.15, innerShadow: 0.2, lineMul: 0.85,
+      shadowColor: [0.06, 0.1, 0.16], shadowA: 0.18, shadowBlur: 22, shadowY: 8, dim: 0.88
+    }
+  };
+  var KINDS = {
+    nav:     { darkA: 0.07,  lightA: 0.44, refrH: 20, refrAmt: 12, rimW: 18, rim: 1.0,  line: 0.85, accent: false },
+    primary: { darkA: 0.86,  lightA: 0.86, refrH: 14, refrAmt: 10, rimW: 14, rim: 0.7,  line: 0.55, accent: true },
+    ghost:   { darkA: 0.075, lightA: 0.5,  refrH: 14, refrAmt: 10, rimW: 14, rim: 1.05, line: 0.85, accent: false },
+    pill:    { darkA: 0.06,  lightA: 0.42, refrH: 10, refrAmt: 8,  rimW: 12, rim: 1.0,  line: 0.8,  accent: false },
+    card:    { darkA: 0.05,  lightA: 0.5,  refrH: 26, refrAmt: 15, rimW: 22, rim: 0.8,  line: 0.65, accent: false },
+    panel:   { darkA: 0.055, lightA: 0.5,  refrH: 30, refrAmt: 17, rimW: 26, rim: 0.8,  line: 0.65, accent: false },
+    dialog:  { darkA: 0.085, lightA: 0.56, refrH: 28, refrAmt: 15, rimW: 24, rim: 1.05, line: 0.9,  accent: false }
+  };
+
+  function kindOf(el) {
+    var c = el.classList;
+    if (c.contains("btn")) return c.contains("primary") ? "primary" : "ghost";
+    if (c.contains("copy-btn")) return "ghost";
+    if (c.contains("eyebrow")) return "pill";
+    if (c.contains("cta-panel")) return "panel";
+    if (c.contains("card") || c.contains("code-card") || c.contains("spec-table")) return "card";
+    return "pill";
+  }
+
+  /* ---------- 着色器 ---------- */
+  var VS = "attribute vec2 aPos; uniform vec4 uRect; uniform vec2 uRes; varying vec2 vPx;" +
+    "void main(){ vec2 px = uRect.xy + aPos * uRect.zw; vPx = px;" +
+    " gl_Position = vec4(px.x / uRes.x * 2.0 - 1.0, 1.0 - px.y / uRes.y * 2.0, 0.0, 1.0); }";
+
+  var WALL_FS = [
+    "precision highp float;",
+    "varying vec2 vPx;",
+    "uniform vec2 uRes; uniform vec2 uOrigin; uniform vec2 uViewRes;",
+    "uniform float uTime; uniform float uScroll; uniform float uIntensity; uniform float uDim;",
+    "uniform vec3 uBg; uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3;",
+    "vec3 blob(vec3 col, vec2 p, vec2 c, float r, vec3 color, float amt) {",
+    "  vec2 d = (p - c) / r; float f = exp(-dot(d, d) * 1.7) * amt;",
+    "  return mix(col, color, clamp(f, 0.0, 1.0));",
+    "}",
+    "void main() {",
+    "  float asp = uViewRes.x / uViewRes.y;",
+    "  vec2 g = vPx + uOrigin;",
+    "  vec2 q = vec2(g.x / uViewRes.y, g.y / uViewRes.y);",
+    "  float t = uTime; float sc = uScroll / uViewRes.y;",
+    "  vec3 col = uBg;",
+    "  col = blob(col, q, vec2(asp * 0.17 + 0.10 * sin(t * 0.11), 0.16 + 0.07 * cos(t * 0.13) - sc * 0.22), 0.56, uC1, uIntensity);",
+    "  col = blob(col, q, vec2(asp * 0.86 + 0.07 * cos(t * 0.09), 0.44 + 0.09 * sin(t * 0.10) - sc * 0.16), 0.52, uC2, uIntensity * 0.9);",
+    "  col = blob(col, q, vec2(asp * 0.44 + 0.10 * sin(t * 0.08 + 1.7), 0.97 + 0.07 * cos(t * 0.12 + 0.6) - sc * 0.10), 0.56, uC3, uIntensity * 0.85);",
+    "  col *= uDim;",
+    "  float n = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453);",
+    "  col += (n - 0.5) / 255.0;",
+    "  gl_FragColor = vec4(col, 1.0);",
+    "}"
+  ].join("\n");
+
+  var COPY_FS = [
+    "precision highp float;",
+    "varying vec2 vPx; uniform vec2 uRes; uniform sampler2D uTex;",
+    "void main(){ gl_FragColor = texture2D(uTex, vec2(vPx.x / uRes.x, 1.0 - vPx.y / uRes.y)); }"
+  ].join("\n");
+
+  var BLUR_FS = [
+    "precision highp float;",
+    "varying vec2 vPx; uniform vec2 uRes; uniform vec2 uDir; uniform sampler2D uTex;",
+    "void main(){",
+    "  vec2 uv = vec2(vPx.x / uRes.x, 1.0 - vPx.y / uRes.y);",
+    "  vec3 c = texture2D(uTex, uv).rgb * 0.2270270270;",
+    "  c += (texture2D(uTex, uv + uDir * 1.3846153846).rgb + texture2D(uTex, uv - uDir * 1.3846153846).rgb) * 0.3162162162;",
+    "  c += (texture2D(uTex, uv + uDir * 3.2307692308).rgb + texture2D(uTex, uv - uDir * 3.2307692308).rgb) * 0.0702702703;",
+    "  gl_FragColor = vec4(c, 1.0);",
+    "}"
+  ].join("\n");
+
+  var SDF_GLSL = [
+    "float sdRoundRect(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }",
+    "vec2 gradSd(vec2 p, vec2 b, float r){ vec2 e = vec2(0.75, 0.0);",
+    "  return vec2(sdRoundRect(p + e.xy, b, r) - sdRoundRect(p - e.xy, b, r), sdRoundRect(p + e.yx, b, r) - sdRoundRect(p - e.yx, b, r)); }"
+  ].join("\n");
+
+  var SHADOW_FS = [
+    "precision highp float;",
+    "varying vec2 vPx;",
+    "uniform vec4 uRect; uniform vec4 uElemRect; uniform float uRadius; uniform float uBlurR; uniform float uOffsetY; uniform float uAlpha; uniform vec3 uColor;",
+    SDF_GLSL,
+    "void main(){",
+    "  vec2 halfS = uElemRect.zw * 0.5;",
+    "  vec2 center = uElemRect.xy + halfS + vec2(0.0, uOffsetY);",
+    "  float sd = sdRoundRect(vPx - center, halfS, min(uRadius, min(halfS.x, halfS.y)));",
+    "  float a = (1.0 - smoothstep(-uBlurR * 0.6, uBlurR, sd)) * uAlpha;",
+    "  gl_FragColor = vec4(uColor * a, a);",
+    "}"
+  ].join("\n");
+
+  var GLASS_FS = [
+    "precision highp float;",
+    "varying vec2 vPx;",
+    "uniform vec2 uRes; uniform vec4 uRect; uniform float uRadius; uniform sampler2D uBlur;",
+    "uniform float uRefrH; uniform float uRefrAmt; uniform float uSat; uniform vec4 uSurface;",
+    "uniform vec3 uRimColor; uniform float uRimStrength; uniform float uRimWidth; uniform float uLine; uniform float uInShadow;",
+    "uniform vec2 uLight; uniform float uAlpha;",
+    SDF_GLSL,
+    "float circleMap(float x){ return 1.0 - sqrt(max(1.0 - x * x, 0.0)); }",
+    "vec3 vib(vec3 c, float s){ float l = dot(c, vec3(0.213, 0.715, 0.072)); return mix(vec3(l), c, s); }",
+    "void main(){",
+    "  vec2 center = uRect.xy + uRect.zw * 0.5;",
+    "  vec2 halfS = uRect.zw * 0.5;",
+    "  float r = min(uRadius, min(halfS.x, halfS.y));",
+    "  vec2 p = vPx - center;",
+    "  float sd = sdRoundRect(p, halfS, r);",
+    "  if (sd > 1.0) discard;",
+    "  float aa = 1.0 - smoothstep(-0.5, 0.5, sd);",
+    "  float depth = -sd;",
+    "  vec2 g = gradSd(p, halfS, r);",
+    "  float gln = length(g);",
+    "  vec2 n = gln > 1e-4 ? g / gln : vec2(0.0, -1.0);",
+    "  float rh = min(uRefrH, min(halfS.x, halfS.y) * 0.85);",
+    "  float disp = 0.0;",
+    "  if (rh > 0.5 && depth < rh) { disp = circleMap(clamp(1.0 - depth / rh, 0.0, 1.0)) * uRefrAmt; }",
+    "  vec2 sp = vPx + n * disp;",
+    "  vec3 col = texture2D(uBlur, vec2(sp.x / uRes.x, 1.0 - sp.y / uRes.y)).rgb;",
+    "  col = vib(col, uSat);",
+    "  col = mix(col, uSurface.rgb, uSurface.a);",
+    "  vec2 L = uLight / max(length(uLight), 1e-4);",
+    "  float nl = dot(n, L);",
+    "  float band = 1.0 - smoothstep(0.0, uRimWidth, depth);",
+    "  col += uRimColor * pow(max(nl, 0.0), 1.6) * band * uRimStrength;",
+    "  col *= 1.0 - pow(max(-nl, 0.0), 1.6) * band * uInShadow;",
+    "  float ln = 1.0 - smoothstep(0.0, 1.8, abs(sd + 1.1));",
+    "  col += vec3(1.0) * ln * pow(max(nl, 0.0), 5.0) * uLine;",
+    "  float a = aa * uAlpha;",
+    "  gl_FragColor = vec4(col * a, a);",
+    "}"
+  ].join("\n");
+
+  /* ---------- GL 工具 ---------- */
+  function compile(gl, type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { if (window.console) console.warn("[lg] shader:", gl.getShaderInfoLog(s)); return null; }
+    return s;
+  }
+  function link(gl, fsSrc) {
+    var vs = compile(gl, gl.VERTEX_SHADER, VS), fs = compile(gl, gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return null;
+    var p = gl.createProgram();
+    gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { if (window.console) console.warn("[lg] link:", gl.getProgramInfoLog(p)); return null; }
+    var u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (var i = 0; i < n; i++) { var info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
+    return { p: p, u: u, a: gl.getAttribLocation(p, "aPos") };
+  }
+
+  function createRenderer(cv) {
+    var gl = null;
+    try { gl = cv.getContext("webgl", { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false }) || cv.getContext("experimental-webgl"); } catch (e) {}
+    if (!gl) return null;
+    var P = { wall: link(gl, WALL_FS), copy: link(gl, COPY_FS), blur: link(gl, BLUR_FS), glass: link(gl, GLASS_FS), shadow: link(gl, SHADOW_FS) };
+    if (!P.wall || !P.copy || !P.blur || !P.glass || !P.shadow) return null;
+    var buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    var R = { gl: gl, P: P, buf: buf, cv: cv, W: 0, H: 0, W2: 0, H2: 0, acc: null, scratch: null, blurA: null, blurB: null };
+    R.setSize = function (w, h) {
+      w = Math.max(2, Math.round(w)); h = Math.max(2, Math.round(h));
+      if (w === R.W && h === R.H) return;
+      R.W = w; R.H = h; R.W2 = Math.max(1, Math.ceil(w / 2)); R.H2 = Math.max(1, Math.ceil(h / 2));
+      cv.width = w; cv.height = h;
+      ["acc", "scratch", "blurA", "blurB"].forEach(function (k) { var o = R[k]; if (o) { gl.deleteTexture(o.tex); gl.deleteFramebuffer(o.fbo); } R[k] = null; });
+      function mk(tw, th) {
+        var tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        var fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return { tex: tex, fbo: fbo };
+      }
+      R.acc = mk(w, h); R.scratch = mk(w, h); R.blurA = mk(R.W2, R.H2); R.blurB = mk(R.W2, R.H2);
+    };
+    return R;
+  }
+
+  function bindProg(R, prog, rect, rw, rh) {
+    var gl = R.gl;
+    gl.useProgram(prog.p);
+    gl.uniform2f(prog.u.uRes, rw, rh);
+    gl.uniform4f(prog.u.uRect, rect[0], rect[1], rect[2], rect[3]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, R.buf);
+    gl.enableVertexAttribArray(prog.a);
+    gl.vertexAttribPointer(prog.a, 2, gl.FLOAT, false, 0, 0);
+  }
+  function bindTex(R, prog, name, tex) {
+    var gl = R.gl;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(prog.u[name], 0);
+  }
+  function drawNow(R) { R.gl.drawArrays(R.gl.TRIANGLE_STRIP, 0, 4); }
+
+  /* ---------- 一帧绘制：壁纸 → 模糊 → 逐个玻璃面 → 上屏 ---------- */
+  function paint(R, time, scrollDev, theme, isLight, elems, dim, origin, viewRes) {
+    var gl = R.gl, P = R.P, W = R.W, H = R.H, W2 = R.W2, H2 = R.H2;
+    gl.disable(gl.DEPTH_TEST);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, R.acc.fbo);
+    gl.viewport(0, 0, W, H); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
+    bindProg(R, P.wall, [0, 0, W, H], W, H);
+    gl.uniform2f(P.wall.u.uOrigin, origin[0], origin[1]);
+    gl.uniform2f(P.wall.u.uViewRes, viewRes[0], viewRes[1]);
+    gl.uniform1f(P.wall.u.uTime, time);
+    gl.uniform1f(P.wall.u.uScroll, scrollDev);
+    gl.uniform1f(P.wall.u.uIntensity, theme.intensity);
+    gl.uniform1f(P.wall.u.uDim, dim);
+    gl.uniform3fv(P.wall.u.uBg, theme.bg);
+    gl.uniform3fv(P.wall.u.uC1, theme.c1);
+    gl.uniform3fv(P.wall.u.uC2, theme.c2);
+    gl.uniform3fv(P.wall.u.uC3, theme.c3);
+    drawNow(R);
+
+    // 降采样 + 3 轮可分离高斯模糊（半分辨率）
+    gl.bindFramebuffer(gl.FRAMEBUFFER, R.blurA.fbo); gl.viewport(0, 0, W2, H2);
+    bindProg(R, P.copy, [0, 0, W2, H2], W2, H2); bindTex(R, P.copy, "uTex", R.acc.tex); drawNow(R);
+    for (var it = 0; it < 3; it++) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.blurB.fbo);
+      bindProg(R, P.blur, [0, 0, W2, H2], W2, H2); bindTex(R, P.blur, "uTex", R.blurA.tex);
+      gl.uniform2f(P.blur.u.uDir, 1 / W2, 0); drawNow(R);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.blurA.fbo);
+      bindProg(R, P.blur, [0, 0, W2, H2], W2, H2); bindTex(R, P.blur, "uTex", R.blurB.tex);
+      gl.uniform2f(P.blur.u.uDir, 0, 1 / H2); drawNow(R);
+    }
+
+    for (var i = 0; i < elems.length; i++) {
+      var e = elems[i];
+      var K = KINDS[e.kind] || KINDS.card;
+      var dd = e.dpr;
+      var shBlur = theme.shadowBlur * dd, shY = theme.shadowY * dd;
+      var pad = shBlur + shY + 2;
+      var bx0 = Math.max(0, e.x - pad), by0 = Math.max(0, e.y - pad);
+      var bx1 = Math.min(W, e.x + e.w + pad), by1 = Math.min(H, e.y + e.h + pad);
+      if (bx1 - bx0 < 2 || by1 - by0 < 2) continue;
+      var sx = Math.floor(bx0), sy = Math.floor(H - by1), sw = Math.ceil(bx1 - bx0), sh = Math.ceil(by1 - by0);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.scratch.fbo); gl.viewport(0, 0, W, H);
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(sx, sy, sw, sh); gl.disable(gl.BLEND);
+      bindProg(R, P.copy, [0, 0, W, H], W, H); bindTex(R, P.copy, "uTex", R.acc.tex); drawNow(R);
+
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (theme.shadowA > 0.001 && e.shadow !== false) {
+        bindProg(R, P.shadow, [bx0, by0, bx1 - bx0, by1 - by0], W, H);
+        gl.uniform4f(P.shadow.u.uElemRect, e.x, e.y, e.w, e.h);
+        gl.uniform1f(P.shadow.u.uRadius, e.radius);
+        gl.uniform1f(P.shadow.u.uBlurR, shBlur);
+        gl.uniform1f(P.shadow.u.uOffsetY, shY);
+        gl.uniform1f(P.shadow.u.uAlpha, theme.shadowA * (e.hover ? 1.2 : 1.0));
+        gl.uniform3fv(P.shadow.u.uColor, theme.shadowColor);
+        drawNow(R);
+      }
+
+      var surfA = isLight ? K.lightA : K.darkA;
+      if (e.hover) surfA = Math.min(0.93, surfA + (K.accent ? 0.04 : (isLight ? 0.05 : 0.028)));
+      bindProg(R, P.glass, [e.x, e.y, e.w, e.h], W, H);
+      bindTex(R, P.glass, "uBlur", R.blurA.tex);
+      gl.uniform1f(P.glass.u.uRadius, e.radius);
+      gl.uniform1f(P.glass.u.uRefrH, K.refrH * dd);
+      gl.uniform1f(P.glass.u.uRefrAmt, K.refrAmt * dd);
+      gl.uniform1f(P.glass.u.uSat, theme.sat);
+      if (K.accent) gl.uniform4f(P.glass.u.uSurface, theme.accent[0], theme.accent[1], theme.accent[2], surfA);
+      else gl.uniform4f(P.glass.u.uSurface, 1, 1, 1, surfA);
+      gl.uniform3fv(P.glass.u.uRimColor, theme.rimColor);
+      gl.uniform1f(P.glass.u.uRimStrength, theme.rimMul * K.rim * (e.hover ? 1.3 : 1.0));
+      gl.uniform1f(P.glass.u.uRimWidth, K.rimW * dd);
+      gl.uniform1f(P.glass.u.uLine, K.line * theme.lineMul);
+      gl.uniform1f(P.glass.u.uInShadow, theme.innerShadow * K.rim);
+      gl.uniform2f(P.glass.u.uLight, e.lx, e.ly);
+      gl.uniform1f(P.glass.u.uAlpha, e.alpha);
+      drawNow(R);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.acc.fbo);
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(sx, sy, sw, sh); gl.disable(gl.BLEND);
+      bindProg(R, P.copy, [0, 0, W, H], W, H); bindTex(R, P.copy, "uTex", R.scratch.tex); drawNow(R);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, W, H); gl.disable(gl.BLEND);
+    bindProg(R, P.copy, [0, 0, W, H], W, H); bindTex(R, P.copy, "uTex", R.acc.tex); drawNow(R);
+  }
+
+  /* ---------- 主画布 ---------- */
+  var body = document.body;
+  var R = createRenderer(mainCanvas);
+  if (!R) return;
+  var themeKey = (lightMq && lightMq.matches) ? "light" : "dark";
+  var dpr = 1, dirty = true, lastDraw = 0, raf = 0, running = false;
+  var pointer = { x: -1, y: -1, on: false };
+  var modalOpen = false;
+  var lowPower = (navigator.hardwareConcurrency || 8) <= 4;
+
+  function computeDpr(maxArea) {
+    var d = Math.min(window.devicePixelRatio || 1, 1.5);
+    var area = window.innerWidth * window.innerHeight * d * d;
+    if (area > maxArea) d *= Math.sqrt(maxArea / area);
+    return d;
+  }
+  function resizeMain() {
+    dpr = computeDpr(2.4e6);
+    R.setSize(window.innerWidth * dpr, window.innerHeight * dpr);
+    dirty = true;
+  }
+  function lightDirFor(cx, cy) {
+    if (!pointer.on) return [-0.566, -0.824];
+    var dx = pointer.x - cx, dy = pointer.y - cy, l = Math.sqrt(dx * dx + dy * dy);
+    if (l < 6) return [-0.566, -0.824];
+    return [dx / l, dy / l];
+  }
+  function measure() {
+    var els = document.querySelectorAll(GLASS_SELECTOR), out = [];
+    var vw = window.innerWidth, vh = window.innerHeight;
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var rc = el.getBoundingClientRect();
+      if (rc.width < 2 || rc.height < 2) continue;
+      if (rc.bottom < -40 || rc.top > vh + 40 || rc.right < -40 || rc.left > vw + 40) continue;
+      var cs = getComputedStyle(el);
+      var op = parseFloat(cs.opacity);
+      if (!(op > 0.02)) continue;
+      var rad = parseFloat(cs.borderTopLeftRadius) || 0;
+      var ld = lightDirFor(rc.left + rc.width / 2, rc.top + rc.height / 2);
+      out.push({
+        x: rc.left * dpr, y: rc.top * dpr, w: rc.width * dpr, h: rc.height * dpr,
+        radius: Math.min(rad, Math.min(rc.width, rc.height) * 0.5) * dpr,
+        kind: kindOf(el), hover: !!(el.matches && el.matches(":hover")),
+        alpha: Math.max(0, Math.min(1, op)), dpr: dpr, lx: ld[0], ly: ld[1]
+      });
+    }
+    return out;
+  }
+  function renderMain(now) {
+    paint(R, now / 1000, window.scrollY * dpr, THEMES[themeKey], themeKey === "light", measure(), 1.0, [0, 0], [R.W, R.H]);
+  }
+
+  /* ---------- 嵌入型小画布：导航胶囊 / 弹窗面板（它们浮在正文之上，需要独立 GL 层） ---------- */
+  function makeMini(cv, host, subSelector, hostKind) {
+    var MR = cv ? createRenderer(cv) : null;
+    if (!MR) return null;
+    return {
+      render: function (now) {
+        var hr = host.getBoundingClientRect();
+        var hw = host.offsetWidth, hh = host.offsetHeight;
+        if (hw < 4 || hh < 4) return;
+        var dd = Math.min(window.devicePixelRatio || 1, 1.5);
+        MR.setSize(hw * dd, hh * dd);
+        var theme = THEMES[themeKey], isLight = themeKey === "light";
+        var cs = getComputedStyle(host);
+        var hrad = (parseFloat(cs.borderTopLeftRadius) || 0) * dd;
+        var elems = [{
+          x: 0, y: 0, w: MR.W, h: MR.H,
+          radius: Math.min(hrad, Math.min(MR.W, MR.H) * 0.5),
+          kind: hostKind, hover: false, alpha: 1, dpr: dd,
+          lx: -0.566, ly: -0.824, shadow: false
+        }];
+        if (subSelector) {
+          var subs = host.querySelectorAll(subSelector);
+          for (var i = 0; i < subs.length; i++) {
+            var el = subs[i], rc = el.getBoundingClientRect(), scs = getComputedStyle(el);
+            if (rc.width < 2 || rc.height < 2) continue;
+            var ld = lightDirFor(rc.left + rc.width / 2, rc.top + rc.height / 2);
+            elems.push({
+              x: (rc.left - hr.left) * dd, y: (rc.top - hr.top) * dd, w: rc.width * dd, h: rc.height * dd,
+              radius: Math.min(parseFloat(scs.borderTopLeftRadius) || 0, Math.min(rc.width, rc.height) * 0.5) * dd,
+              kind: kindOf(el), hover: !!(el.matches && el.matches(":hover")), alpha: 1, dpr: dd,
+              lx: ld[0], ly: ld[1]
+            });
+          }
+        }
+        var vw = window.innerWidth * dd;
+        paint(MR, now / 1000, window.scrollY * dd, theme, isLight, elems, hostKind === "dialog" ? theme.dim : 1.0,
+          [hr.left * dd, hr.top * dd], [vw, window.innerHeight * dd]);
+      }
+    };
+  }
+  var navMini = navInner ? makeMini(navCanvas, navInner, ".nav-cta", "nav") : null;
+  var dlgMini = panel ? makeMini(dlgCanvas, panel, null, "dialog") : null;
+
+  /* ---------- 帧循环 ---------- */
+  var idleGap = lowPower ? 100 : 33;
+  function frame(now) {
+    if (!running) return;
+    raf = requestAnimationFrame(frame);
+    if (!dirty && now - lastDraw < idleGap) return;
+    lastDraw = now; dirty = false;
+    try {
+      renderMain(now);
+      if (navMini) navMini.render(now);
+      if (modalOpen && dlgMini) dlgMini.render(now);
+    } catch (err) { if (window.console) console.warn("[lg]", err); }
+  }
+  function start() {
+    if (running) return;
+    running = true; dirty = true; lastDraw = 0;
+    resizeMain();
+    raf = requestAnimationFrame(frame);
+  }
+  function stop() {
+    running = false;
+    if (raf) cancelAnimationFrame(raf); raf = 0;
+    body.classList.remove("lg-on");
+  }
+
+  /* ---------- 初始化：先加类再同步画一帧，失败就退回原样式 ---------- */
+  body.classList.add("lg-on");
+  try {
+    resizeMain();
+    renderMain(performance.now());
+    if (navMini) navMini.render(performance.now());
+  } catch (err) {
+    if (window.console) console.warn("[lg]", err);
+    body.classList.remove("lg-on");
+    return;
+  }
+  start();
+
+  /* ---------- 事件 ---------- */
+  window.addEventListener("resize", function () { resizeMain(); dirty = true; }, { passive: true });
+  window.addEventListener("scroll", function () { dirty = true; }, { passive: true });
+  window.addEventListener("pointermove", function (ev) {
+    pointer.x = ev.clientX; pointer.y = ev.clientY; pointer.on = ev.pointerType !== "touch"; dirty = true;
+  }, { passive: true });
+  window.addEventListener("pointerdown", function (ev) { pointer.x = ev.clientX; pointer.y = ev.clientY; pointer.on = true; dirty = true; }, { passive: true });
+  window.addEventListener("pointerleave", function () { pointer.on = false; dirty = true; });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { if (raf) cancelAnimationFrame(raf); raf = 0; }
+    else if (running && !raf) { raf = requestAnimationFrame(frame); dirty = true; }
+  });
+
+  function onTheme() { themeKey = (lightMq && lightMq.matches) ? "light" : "dark"; dirty = true; }
+  if (lightMq) {
+    if (lightMq.addEventListener) lightMq.addEventListener("change", onTheme);
+    else if (lightMq.addListener) lightMq.addListener(onTheme);
+  }
+  if (reduceMq) {
+    var onReduce = function () {
+      if (reduceMq.matches) stop();
+      else if (!running) { body.classList.add("lg-on"); start(); }
+    };
+    if (reduceMq.addEventListener) reduceMq.addEventListener("change", onReduce);
+    else if (reduceMq.addListener) reduceMq.addListener(onReduce);
+  }
+
+  if (modal && panel) {
+    var syncModal = function () {
+      var open = modal.classList.contains("open");
+      if (open === modalOpen) return;
+      modalOpen = open;
+      if (open && dlgMini) { try { dlgMini.render(performance.now()); } catch (e1) {} }
+      dirty = true;
+    };
+    if (window.MutationObserver) new MutationObserver(syncModal).observe(modal, { attributes: true, attributeFilter: ["class"] });
+  }
 })();
 </script>
 </body>
